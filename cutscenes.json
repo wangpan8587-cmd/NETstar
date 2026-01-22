@@ -1,0 +1,47 @@
+[
+    {
+        "id": 1,
+        "trigger": "onStart",
+        "scenes": [
+            {
+                "image": "cuts_png/cut1.png",
+                "text": "在虚拟的网络世界中，你是一位新兴网红。面对流量、人设、财富和心态的挑战，你需要做出选择，塑造自己的网红之路。",
+                "duration": 4000,
+                "fadeOut": 1500,
+                "textPosition": "center"
+            },
+            {
+                "text": "规则：每回合抽取卡牌，选择左或右选项，影响四维数值。数值过低或过高可能导致游戏结束。目标：生存尽可能多的回合，达成最佳结局。",
+                "duration": 3500,
+                "fadeOut": 1200,
+                "textPosition": "center"
+            }
+        ]
+    },
+    {
+        "id": 2,
+        "trigger": "onTurn",
+        "turnNumber": 5,
+        "scenes": [
+            {
+                "text": "回合5：你的网红之路开始面临转折...",
+                "duration": 3000,
+                "fadeOut": 1000,
+                "textPosition": "center"
+            }
+        ]
+    },
+    {
+        "id": 3,
+        "trigger": "onCard",
+        "cardId": 4,
+        "scenes": [
+            {
+                "text": "特殊事件触发：一个意外的转机出现了...",
+                "duration": 2500,
+                "fadeOut": 800,
+                "textPosition": "center"
+            }
+        ]
+    }
+]

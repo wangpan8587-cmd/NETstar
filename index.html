@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="theme-color" content="#0a0a0f">
+    <title>网红模拟器 | NETstar</title>
+    
+    <!-- 禁止双击缩放 -->
+    <meta name="touch-action" content="manipulation">
+    
+    <link rel="stylesheet" href="style.css">
+    <!-- 提前定义 renderStoriesPanel，确保 game.js 能访问 -->
+    <script>
+    async function renderStoriesPanel(){
+        const panel = document.getElementById('panel-gallery');
+        if (!panel) return;
+
+        let stories = [];
+        try { const r = await fetch('stories.json'); stories = await r.json(); } catch(e){ console.warn('[stories] load failed', e); }
+
+        if (!Array.isArray(stories) || stories.length === 0) {
+            panel.innerHTML = '<div class="tab-panel-empty">暂无故事</div>';
+            return;
+        }
+
+
+        // 获取已解锁卡牌ID集合（每次都重新获取，确保最新）
+        // 只信任 window.game.state.usedCards，且只用数字类型
+        let used = [];
+        if (window.game && window.game.state && window.game.state.usedCards) {
+            try {
+                used = Array.from(window.game.state.usedCards).map(x=>Number(x)).filter(x=>!isNaN(x));
+            } catch(e) {
+                used = [];
+            }
+        }
+        if (!used.length) {
+            console.error('[致命] usedCards 为空，无法进行故事解锁判定！请检查主流程卡牌解锁逻辑。');
+        } else {
+            console.log('[debug] renderStoriesPanel usedCards:', used);
+        }
+        // CARDS 映射用于把 id -> title（用于遮罩提示）
+        const idToCardTitle = {};
+        try{ if (window.CARDS && Array.isArray(CARDS)) CARDS.forEach(c=> idToCardTitle[c.id]=c.title); }catch(e){}
+
+        stories.sort((a,b)=> (a.order||0)-(b.order||0));
+        const items = stories.map(s=>{
+            // 只用数字类型判定
+            const locked = Array.isArray(s.requiredCardIds) && s.requiredCardIds.length > 0 &&
+                !s.requiredCardIds.every(id => used.includes(Number(id)));
+            console.log(`[debug] 故事${s.id} requiredCardIds:`, s.requiredCardIds, 'locked:', locked, 'usedCards:', used);
+            const lockText = locked ? ('需解锁卡牌【'+ s.requiredCardIds.map(id=> escapeHtml(idToCardTitle[id]||('#'+id))).join('、') +'】后开启故事预览') : '';
+            const contentHtml = s.content.map(p => `<p>${escapeHtml(p)}</p>`).join('');
+            return `<div class="story-shelf-item" data-id="${s.id}" data-locked="${locked}">
+                <div class="book-cover">
+                    <div class="book-spine"></div>
+                    <div class="book-title">${escapeHtml(s.title)}</div>
+                    ${ locked ? `<div class="book-lock-icon">🔒</div>` : '' }
+                </div>
+                ${ locked ? `<div class="book-mask">${escapeHtml(lockText)}</div>` : '' }
+            </div>`;
+        }).join('');
+
+        panel.innerHTML = `<h3 class="panel-title">📚 故事书架</h3><div class="stories-shelf">${items}</div>`;
+
+        // 绑定点击：若未锁定则打开阅读器，已锁定则提示
+        panel.querySelectorAll('.story-shelf-item').forEach(el=>{
+            el.addEventListener('click', ()=>{
+                const locked = el.dataset.locked === 'true';
+                const sid = Number(el.dataset.id);
+                const story = stories.find(x=> x.id === sid);
+                if (!story) return;
+                if (locked) {
+                    // 点击遮罩仅提示，不改变解锁逻辑
+                    const mask = el.querySelector('.book-mask');
+                    if (mask) {
+                        mask.classList.add('shake');
+                        setTimeout(()=> mask.classList.remove('shake'), 400);
+                    }
+                    return;
+                }
+                openReader(story);
+            });
+        });
+
+        // 故事阅读器：弹窗模式
+        function openReader(story){
+            const reader = document.getElementById('story-reader');
+            reader.innerHTML = '';
+            reader.style.display = 'flex';
+            reader.innerHTML = `
+                <div class="reader-inner">
+                    <button class="reader-close" aria-label="关闭阅读器">×</button>
+                    <h2 class="reader-title">${escapeHtml(story.title)}</h2>
+                    <div class="reader-content">
+                        <div class="reader-text">
+                            ${story.content.map(p => `<p>${escapeHtml(p)}</p>`).join('')}
+                        </div>
+                    </div>
+                    <div class="reader-footer">
+                        <span class="reader-word-count">${story.content.join('').length} 字</span>
+                    </div>
+                </div>`;
+
+            // 关闭阅读器
+            function closeReader() {
+                reader.style.display='none';
+                reader.innerHTML='';
+                document.removeEventListener('keydown', handleKey);
+            }
+
+            // 键盘控制
+            function handleKey(e) {
+                if (e.key === 'Escape') {
+                    closeReader();
+                }
+            }
+
+            reader.querySelector('.reader-close').addEventListener('click', closeReader);
+            document.addEventListener('keydown', handleKey);
+        }
+    }
+    </script>
+</head>
+<body>
+    <!-- 游戏容器 -->
+    <div id="game-container">
+        
+        <!-- ========== 顶部：数值栏 ========== -->
+        <header id="stats-bar">
+            <!-- 流量 Traffic -->
+            <div class="stat-item" id="stat-traffic" data-stat="traffic">
+                <div class="stat-icon">🔥</div>
+                <div class="stat-name">流量</div>
+                <div class="stat-bar">
+                    <div class="stat-bar-fill" style="width: 50%;"></div>
+                </div>
+                <div class="stat-value">50</div>
+                <div class="stat-preview" id="stat-preview-traffic"></div>
+                <div class="stat-tooltip" id="stat-tooltip-traffic"></div>
+            </div>
+            
+            <!-- 人设 Persona -->
+            <div class="stat-item" id="stat-persona" data-stat="persona">
+                <div class="stat-icon">🎭</div>
+                <div class="stat-name">人设</div>
+                <div class="stat-bar">
+                    <div class="stat-bar-fill" style="width: 50%;"></div>
+                </div>
+                <div class="stat-value">50</div>
+                <div class="stat-preview" id="stat-preview-persona"></div>
+                <div class="stat-tooltip" id="stat-tooltip-persona"></div>
+            </div>
+            
+            <!-- 财富 Wealth -->
+            <div class="stat-item" id="stat-wealth" data-stat="wealth">
+                <div class="stat-icon">💰</div>
+                <div class="stat-name">财富</div>
+                <div class="stat-bar">
+                    <div class="stat-bar-fill" style="width: 50%;"></div>
+                </div>
+                <div class="stat-value">50</div>
+                <div class="stat-preview" id="stat-preview-wealth"></div>
+                <div class="stat-tooltip" id="stat-tooltip-wealth"></div>
+            </div>
+            
+            <!-- 心态 Sanity -->
+            <div class="stat-item" id="stat-sanity" data-stat="sanity">
+                <div class="stat-icon">🧠</div>
+                <div class="stat-name">心态</div>
+                <div class="stat-bar">
+                    <div class="stat-bar-fill" style="width: 50%;"></div>
+                </div>
+                <div class="stat-value">50</div>
+                <div class="stat-preview" id="stat-preview-sanity"></div>
+                <div class="stat-tooltip" id="stat-tooltip-sanity"></div>
+            </div>
+        </header>
+        
+        <!-- 回合计数 -->
+        <div id="turn-counter">回合 0</div>
+
+        <!-- 提示框：由 hints.json 驱动，显示在回合计数下方（红框位置） -->
+        <div id="hint-box" class="hint-box hidden" aria-live="polite"></div>
+        
+        <!-- ========== 中间：卡牌区域 ========== -->
+        <main id="card-container">
+            <!-- 左滑预览提示 -->
+            <div id="preview-left" class="preview-hint preview-left"></div>
+            
+            <!-- 右滑预览提示 -->
+            <div id="preview-right" class="preview-hint preview-right"></div>
+            
+            <!-- 卡牌主体 -->
+            <div id="card" class="card">
+                <!-- 卡牌类型标识 -->
+                <div class="card-type-badge">
+                    <span class="badge-story">⚡ 剧情</span>
+                    <span class="badge-daily">📅 日常</span>
+                </div>
+                
+                <!-- 卡牌图片区域 -->
+                <div class="card-visual">
+                    <!-- 立绘图片（优先显示） -->
+                    <img id="card-image" class="card-image" src="" alt="卡牌图片" style="display: none;">
+                    
+                    <!-- Emoji兜底（图片不可用时显示） -->
+                    <div id="card-emoji" class="card-emoji">📱</div>
+                </div>
+                
+                <!-- 卡牌文案区域 -->
+                <div class="card-content">
+                    <h3 id="card-title" class="card-title">加载中...</h3>
+                    <p id="card-desc" class="card-desc">请稍候</p>
+                    
+                    <!-- 选项区域 -->
+                    <div class="card-options">
+                        <div class="option-left" id="option-left">拒绝</div>
+                        <div class="option-right" id="option-right">接受</div>
+                    </div>
+                </div>
+                
+                <!-- 滑动方向指示器 -->
+                <div class="swipe-indicators">
+                    <div class="swipe-indicator swipe-left">
+                        <span class="swipe-arrow">←</span>
+                    </div>
+                    <div class="swipe-indicator swipe-right">
+                        <span class="swipe-arrow">→</span>
+                    </div>
+                </div>
+            </div>
+        </main>
+        
+        <!-- ========== 结局覆盖层 ========== -->
+        <div id="ending-overlay" class="ending-overlay">
+            <div class="ending-content">
+                <!-- 结局图标 -->
+                <div id="ending-emoji" class="ending-emoji">🎬</div>
+                
+                <!-- 结局标题 -->
+                <h1 id="ending-title" class="ending-title">游戏结束</h1>
+                
+                <!-- 结局描述 -->
+                <p id="ending-desc" class="ending-desc">
+                    你的故事到此结束了...
+                </p>
+                
+                <!-- 统计信息 -->
+                <div class="ending-stats">
+                    <div class="ending-stat-item">
+                        <span class="ending-stat-label">存活回合</span>
+                        <span id="ending-turns" class="ending-stat-value">0</span>
+                    </div>
+                    <div class="ending-stat-item">
+                        <span class="ending-stat-label">最高回合</span>
+                        <span id="ending-max-turns" class="ending-stat-value">0</span>
+                    </div>
+                </div>
+                
+                <!-- 重新开始按钮 -->
+                <button id="ending-restart-btn" class="restart-btn">
+                    <span>再来一次</span>
+                </button>
+                
+                <!-- 结局类型标签 -->
+                <div class="ending-type-tag">
+                    <span id="ending-type">结局</span>
+                </div>
+            </div>
+            
+            <!-- 背景装饰 -->
+            <div class="ending-bg-decoration">
+                <div class="cyber-grid"></div>
+                <div class="scan-line"></div>
+            </div>
+        </div>
+        
+        <!-- ========== 背景装饰层 ========== -->
+        <div id="bg-layer" class="bg-layer">
+            <!-- 动态背景（可选） -->
+            <div class="bg-gradient"></div>
+            <div class="bg-noise"></div>
+            <div class="bg-scanlines"></div>
+        </div>
+        
+        <!-- 故事阅读器模态框 -->
+        <div id="story-reader" class="story-reader" style="display:none;"></div>
+        
+        <!-- Tab 面板容器（默认隐藏，点击底部 tab 打开） -->
+        <div id="tab-panels" class="tab-panels" style="display:none;">
+            <div id="panel-logs" class="tab-panel"> </div>
+            <div id="panel-gallery" class="tab-panel"> </div>
+            <div id="panel-about" class="tab-panel"> </div>
+        </div>
+
+        <!-- 底部 Tab 导航 -->
+        <div id="bottom-tabs" class="bottom-tabs" role="tablist" aria-label="底部导航">
+            <button class="tab active" data-tab="home">🏠<span>主页</span></button>
+            <button class="tab" data-tab="logs">📝<span>日志</span></button>
+            <button class="tab" data-tab="gallery">📚<span>故事</span></button>
+            <button class="tab" data-tab="about">ℹ️<span>关于</span></button>
+        </div>
+
+    </div>
+    
+    <!-- 加载脚本 -->
+    <script src="data.js"></script>
+    <script src="endings.js"></script>
+    <!-- 设置 --vh 以修复移动端 100vh 问题，并监听 resize -->
+    <script>
+        (function(){
+            function setVh(){
+                try {
+                    var vh = window.innerHeight * 0.01;
+                    document.documentElement.style.setProperty('--vh', vh + 'px');
+                } catch(e){}
+            }
+            setVh();
+            window.addEventListener('resize', setVh);
+        })();
+    </script>
+    <!-- 加上版本参数以避免浏览器缓存旧脚本 -->
+    <script src="game.js?v=2"></script>
+    <!-- Stories：替换图鉴面板为故事书架+翻页示例（非侵入、无自动解锁，解锁提示由 hints 驱动） -->
+    <script>
+    (function(){
+        function escapeHtml(s){ return (s||'').toString().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
+
+        // 渲染故事书架到 panel-gallery（覆盖原有图鉴视图）
+        async function renderStoriesPanel(){
+            const panel = document.getElementById('panel-gallery');
+            if (!panel) return;
+
+            let stories = [];
+            try { const r = await fetch('stories.json'); stories = await r.json(); } catch(e){ console.warn('[stories] load failed', e); }
+
+            if (!Array.isArray(stories) || stories.length === 0) {
+                panel.innerHTML = '<div class="tab-panel-empty">暂无故事</div>';
+                return;
+            }
+
+            // CARDS 映射用于把 id -> title（用于遮罩提示）
+            const idToCardTitle = {};
+            try{ if (window.CARDS && Array.isArray(CARDS)) CARDS.forEach(c=> idToCardTitle[c.id]=c.title); }catch(e){}
+
+            stories.sort((a,b)=> (a.order||0)-(b.order||0));
+            
+            // 按每3个一组分组
+            const pages = [];
+            for (let i = 0; i < stories.length; i += 3) {
+                pages.push(stories.slice(i, i + 3));
+            }
+            
+            const pageHtml = pages.map(page => {
+                const items = page.map(s => {
+                    const locked = Array.isArray(s.requiredCardIds) && s.requiredCardIds.length > 0;
+                    const lockText = locked ? ('需解锁卡牌【' + s.requiredCardIds.map(id => escapeHtml(idToCardTitle[id] || ('#' + id))).join('、') + '】后开启故事预览') : '';
+                    return `<div class="story-shelf-item" data-id="${s.id}" data-locked="${locked}">
+                        <div class="book-cover"><div class="book-title">${escapeHtml(s.title)}</div></div>
+                        ${locked ? `<div class="book-mask">${escapeHtml(lockText)}</div>` : ''}
+                    </div>`;
+                }).join('');
+                return `<div class="story-page">${items}</div>`;
+            }).join('');
+
+            const swipeHint = pages.length > 1 ? `<div class="swipe-hint-right">
+                        <span class="swipe-arrow">→</span>
+                        <span class="swipe-text">滑动查看更多</span>
+                    </div>` : '';
+
+            console.log('故事页面数:', pages.length, '显示指示器:', pages.length > 1);
+
+            panel.innerHTML = `<h3>故事书架</h3>
+                <div class="stories-shelf">
+                    ${pageHtml}
+                    ${swipeHint}
+                </div>`;
+
+            // 绑定点击：若未锁定则打开阅读器，已锁定则提示（由遮罩显示）
+            panel.querySelectorAll('.story-shelf-item').forEach(el=>{
+                el.addEventListener('click', ()=>{
+                    const locked = el.dataset.locked === 'true';
+                    const sid = Number(el.dataset.id);
+                    const story = stories.find(x=> x.id === sid);
+                    if (!story) return;
+                    if (locked) {
+                        // 点击遮罩仅提示，不改变解锁逻辑（hints 负责通知）
+                        const mask = el.querySelector('.book-mask');
+                        if (mask) {
+                            mask.classList.add('shake');
+                            setTimeout(()=> mask.classList.remove('shake'), 400);
+                        }
+                        return;
+                    }
+                    openReader(story);
+                });
+            });
+        }
+
+        // 将renderStoriesPanel暴露给全局作用域
+        window.renderStoriesPanel = renderStoriesPanel;
+
+        // 简单翻页阅读器：按段作为页
+        function openReader(story){
+            const reader = document.getElementById('story-reader');
+            reader.innerHTML = '';
+            reader.style.display = 'flex';
+            reader.innerHTML = `
+                <div class="reader-inner">
+                    <button class="reader-close">×</button>
+                    <h2 class="reader-title">${escapeHtml(story.title)}</h2>
+                    <div class="reader-pages"></div>
+                    <div class="reader-controls">
+                        <button class="reader-prev">‹</button>
+                        <span class="reader-index">1 / ${story.content.length}</span>
+                        <button class="reader-next">›</button>
+                    </div>
+                </div>`;
+
+            const pagesEl = reader.querySelector('.reader-pages');
+            story.content.forEach(p=>{ const d = document.createElement('div'); d.className='reader-page'; d.innerHTML = `<p>${escapeHtml(p)}</p>`; pagesEl.appendChild(d); });
+
+            let idx = 0;
+            const pageEls = pagesEl.querySelectorAll('.reader-page');
+            function show(i){ pageEls.forEach((pe,j)=> { pe.style.display = j===i ? 'block' : 'none'; }); reader.querySelector('.reader-index').textContent = `${i+1} / ${pageEls.length}`; }
+            show(0);
+
+            reader.querySelector('.reader-prev').addEventListener('click', ()=> { idx = Math.max(0, idx-1); show(idx); });
+            reader.querySelector('.reader-next').addEventListener('click', ()=> { idx = Math.min(pageEls.length-1, idx+1); show(idx); });
+            reader.querySelector('.reader-close').addEventListener('click', ()=> { reader.style.display='none'; reader.innerHTML=''; });
+        }
+
+        // 覆盖 Game 的 renderGallery：优先尝试修改 prototype（更鲁棒），并在实例存在时覆盖实例方法
+        function patchRender(){
+            try {
+                if (window.Game && Game.prototype && typeof Game.prototype.renderGallery === 'function') {
+                    Game.prototype.renderGallery = function(){ renderStoriesPanel(); };
+                }
+            } catch(e) {}
+
+            // 如果 game 实例已存在，直接覆盖实例方法
+            if (window.game && typeof game.renderGallery === 'function') {
+                game.renderGallery = function(){ renderStoriesPanel(); };
+                return;
+            }
+
+            // 备用：若实例稍后创建，定期尝试覆盖（最多 20 次）
+            let attempts = 0;
+            const timer = setInterval(()=>{
+                attempts++;
+                if (window.game && typeof game.renderGallery === 'function') {
+                    game.renderGallery = function(){ renderStoriesPanel(); };
+                    clearInterval(timer);
+                } else if (attempts > 20) {
+                    clearInterval(timer);
+                }
+            }, 150);
+        }
+
+        // 插入样式
+        const css = document.createElement('style'); css.textContent = `
+            .stories-shelf{ 
+                display: flex; 
+                gap: 20px; 
+                padding: 20px; 
+                overflow-x: auto; 
+                scroll-snap-type: x mandatory;
+                justify-content: flex-start;
+                position: relative;
+            }
+            .story-page {
+                display: flex;
+                gap: 20px;
+                flex-shrink: 0;
+                scroll-snap-align: start;
+                width: calc(3 * 20vw + 2 * 20px);
+                justify-content: center;
+            }
+            .story-shelf-item{ 
+                position: relative; 
+                width: 20vw; 
+                height: 60vh; 
+                background: linear-gradient(180deg,#111 0,#0b0b0f 100%); 
+                border-radius: 12px; 
+                padding: 20px; 
+                box-shadow: 0 8px 20px rgba(0,0,0,0.7); 
+                cursor: pointer;
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                justify-content: center;
+            }
+            .book-cover{ 
+                display: flex; 
+                align-items: center; 
+                justify-content: center; 
+                flex: 1;
+                width: 100%;
+            }
+            .book-title{ 
+                font-weight: 700; 
+                color: #fff;
+                writing-mode: vertical-rl;
+                text-orientation: mixed;
+                font-size: 18px;
+                line-height: 1.4;
+                text-align: center;
+            }
+            .book-mask{ 
+                position: absolute; 
+                inset: 0; 
+                display: flex; 
+                align-items: center; 
+                justify-content: center; 
+                text-align: center; 
+                padding: 20px; 
+                background: linear-gradient(180deg, rgba(0,0,0,0.7), rgba(0,0,0,0.8)); 
+                color: #fff; 
+                border-radius: 12px;
+                writing-mode: vertical-rl;
+                text-orientation: mixed;
+            }
+            .book-mask.shake{ animation: shake 0.35s }
+            @keyframes shake{ 0%{transform:translateX(0)}25%{transform:translateX(-6px)}50%{transform:translateX(6px)}75%{transform:translateX(-4px)}100%{transform:translateX(0)} }
+            .swipe-hint-right {
+                position: fixed;
+                right: 10px;
+                top: 50%;
+                transform: translateY(-50%);
+                display: flex;
+                flex-direction: column;
+                align-items: center;
+                color: #fff;
+                font-size: 18px;
+                font-weight: bold;
+                pointer-events: none;
+                animation: pulse-right 2s infinite;
+                z-index: 1000;
+                text-shadow: 0 0 10px rgba(0,0,0,0.8);
+            }
+            .swipe-arrow {
+                font-size: 24px;
+                margin-bottom: 4px;
+                animation: bounce-right 1.5s infinite;
+            }
+            .swipe-text {
+                writing-mode: vertical-rl;
+                text-orientation: mixed;
+                font-size: 12px;
+            }
+            @keyframes pulse-right {
+                0%, 100% { opacity: 0.6; }
+                50% { opacity: 1; }
+            }
+            @keyframes bounce-right {
+                0%, 100% { transform: translateX(0); }
+                50% { transform: translateX(5px); }
+            }
+            .story-reader{ position:fixed; inset:0; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,0.6); z-index:999 }
+            .reader-inner{ background:#051017; color:#fff; padding:18px; border-radius:10px; width:80%; max-width:720px; max-height:80vh; overflow:auto }
+            .reader-pages .reader-page{ display:none; padding:8px 0; line-height:1.7 }
+            .reader-controls{ display:flex; align-items:center; gap:12px; justify-content:center; margin-top:8px }
+            .reader-close{ position:absolute; right:18px; top:12px; background:transparent; border:0; color:#fff; font-size:20px; }
+        `; document.head.appendChild(css);
+
+                patchRender();
+                // 保证覆盖到 game 实例方法，修复 tab 无法加载 stories.json 问题
+                document.addEventListener('DOMContentLoaded', function(){
+                                        setTimeout(function(){
+                                                // 全局查找所有可能的 game 实例并覆盖 renderGallery
+                                                for (const k in window) {
+                                                    if (window[k] && typeof window[k].renderGallery === 'function') {
+                                                        window[k].renderGallery = function(){ renderStoriesPanel(); }
+                                                    }
+                                                }
+                                        }, 1000);
+                });
+    })();
+    </script>
+</body>
+</html>

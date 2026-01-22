@@ -1,0 +1,16 @@
+[
+  {
+    "id": 1,
+    "text": "回合 8：粉丝后援会自发组织线下见面会，去的话可以增强粉丝感情，但也有隐私泄露风险。",
+    "trigger": { "type": "round", "round": 8 },
+    "once": true,
+    "duration": 5000
+  },
+  {
+    "id": 2,
+    "text": "粉丝见面会卡片：这是一次人气与风险并存的事件，谨慎选择。",
+    "trigger": { "type": "card", "cardId": "fan_meet" },
+    "once": false,
+    "duration": 4500
+  }
+]
